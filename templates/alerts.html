@@ -1,0 +1,132 @@
+{% extends 'base.html' %}
+
+{% block title %}Clinical Alert Center — PulseSense AI{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1 class="page-title">ICU Clinical Alert & Triage Center</h1>
+        <p class="page-subtitle">Deep learning early warning alerts, risk deterioration notifications, and triage resolutions</p>
+    </div>
+    
+    <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+        <!-- ALERT FILTERS -->
+        <div style="display: flex; gap: 6px;">
+            <a href="{{ url_for('alerts_page', status='ALL') }}" class="btn {% if current_filter == 'ALL' %}btn-primary{% else %}btn-secondary{% endif %} btn-sm">
+                All
+            </a>
+            <a href="{{ url_for('alerts_page', status='CRITICAL') }}" class="btn {% if current_filter == 'CRITICAL' %}btn-danger{% else %}btn-secondary{% endif %} btn-sm">
+                🚨 Critical
+            </a>
+            <a href="{{ url_for('alerts_page', status='WARNING') }}" class="btn {% if current_filter == 'WARNING' %}btn-warning{% else %}btn-secondary{% endif %} btn-sm">
+                ⚠️ Warning
+            </a>
+            <a href="{{ url_for('alerts_page', status='RESOLVED') }}" class="btn {% if current_filter == 'RESOLVED' %}btn-success{% else %}btn-secondary{% endif %} btn-sm">
+                ✅ Resolved
+            </a>
+        </div>
+
+        <button onclick="resolveAllAlertsPrompt()" class="btn btn-secondary btn-sm" style="color: var(--color-normal); border-color: var(--color-normal-border);" title="Resolve all active alerts">
+            ✓ Resolve All Active
+        </button>
+    </div>
+</div>
+
+<!-- ALERTS TABLE -->
+<div class="data-table-container">
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>Severity</th>
+                <th>Patient ID & Name</th>
+                <th>Diagnostic Clinical Findings</th>
+                <th>Deterioration Risk</th>
+                <th>LSTM Confidence</th>
+                <th>Timestamp</th>
+                <th>Triage Status</th>
+                <th style="text-align: right;">Action</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for a in alerts %}
+            <tr id="alert-row-{{ a.id }}">
+                <td>
+                    <span class="badge badge-{{ a.alert_type|lower }}">{{ a.alert_type }}</span>
+                </td>
+                <td>
+                    <strong style="color: #fff; font-size: 13.5px;">{{ a.patient_name }}</strong>
+                    <div style="font-size: 11px; color: var(--color-accent); font-family: var(--font-mono); margin-top: 2px;">{{ a.patient_id }}</div>
+                </td>
+                <td style="max-width: 340px; font-size: 13px; color: var(--text-primary);">
+                    {{ a.message }}
+                </td>
+                <td>
+                    <strong style="color: {% if a.alert_type == 'CRITICAL' %}var(--color-critical){% else %}var(--color-warning){% endif %}; font-size: 14px; font-family: var(--font-mono);">
+                        {{ a.risk_score }}%
+                    </strong>
+                </td>
+                <td>
+                    <span style="color: var(--text-secondary); font-family: var(--font-mono);">{{ a.confidence }}%</span>
+                </td>
+                <td style="font-size: 12px; color: var(--text-muted); font-family: var(--font-mono);">
+                    {{ a.timestamp }}
+                </td>
+                <td>
+                    {% if a.status == 'RESOLVED' %}
+                        <span class="badge badge-normal">RESOLVED</span>
+                    {% else %}
+                        <span class="badge badge-critical">ACTIVE TRIAGE</span>
+                    {% endif %}
+                </td>
+                <td style="text-align: right;">
+                    {% if a.status != 'RESOLVED' %}
+                    <button onclick="resolveAlert({{ a.id }})" class="btn btn-secondary btn-sm" style="color: var(--color-normal); border-color: var(--color-normal-border);" title="Mark alert as resolved">
+                        ✓ Resolve
+                    </button>
+                    {% else %}
+                    <span style="font-size: 11.5px; color: var(--text-muted); font-family: var(--font-mono);">Handled</span>
+                    {% endif %}
+                </td>
+            </tr>
+            {% else %}
+            <tr>
+                <td colspan="8" style="text-align: center; padding: 40px; color: var(--text-muted);">
+                    No clinical alerts matching current filter ({{ current_filter }}).
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function resolveAlert(alertId) {
+    try {
+        const res = await fetch(`/api/alerts/${alertId}/resolve`, { method: 'POST' });
+        const data = await res.json();
+        if (data.success) {
+            showToast('Clinical alert triaged and marked as resolved.', 'success', 'ALERT RESOLVED');
+            setTimeout(() => window.location.reload(), 450);
+        }
+    } catch (err) {
+        showToast(err.message, 'critical');
+    }
+}
+
+async function resolveAllAlertsPrompt() {
+    if (!confirm('Mark all currently active clinical alerts as resolved?')) return;
+    try {
+        const res = await fetch('/api/alerts/resolve-all', { method: 'POST' });
+        const data = await res.json();
+        if (data.success) {
+            showToast('All active alerts marked as resolved.', 'success', 'TRIAGE COMPLETE');
+            setTimeout(() => window.location.reload(), 450);
+        }
+    } catch (err) {
+        showToast(err.message, 'critical');
+    }
+}
+</script>
+{% endblock %}

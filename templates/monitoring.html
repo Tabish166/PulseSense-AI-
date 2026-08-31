@@ -1,0 +1,278 @@
+{% extends 'base.html' %}
+
+{% block title %}Live Telemetry & PyTorch LSTM — PulseSense AI{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1 class="page-title">Real-Time Physiological Telemetry & PyTorch LSTM Surveillance</h1>
+        <p class="page-subtitle">Sub-second multi-channel vital streaming, sequence preprocessing, and neural network inference</p>
+    </div>
+    
+    <!-- PATIENT SWITCHER -->
+    <div style="display: flex; align-items: center; gap: 12px;">
+        <label style="font-size: 12px; color: var(--text-secondary); font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">ACTIVE ICU BED:</label>
+        <select class="form-control" style="background: var(--bg-input); width: auto; font-weight: 700; font-family: var(--font-display);" onchange="window.location.href='/monitoring/' + this.value">
+            {% for p in patients %}
+            <option value="{{ p.patient_id }}" {% if active_patient and active_patient.patient_id == p.patient_id %}selected{% endif %}>
+                {{ p.full_name }} ({{ p.patient_id }}) — {{ p.monitoring_status }}
+            </option>
+            {% endfor %}
+        </select>
+    </div>
+</div>
+
+{% if active_patient %}
+<!-- TELEMETRY HERO BANNER -->
+<div class="telemetry-hero">
+    <div class="telemetry-hero-header">
+        <div>
+            <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+                <h2 style="font-family: var(--font-display); font-size: 22px; font-weight: 800; color: #fff; letter-spacing: -0.3px;">{{ active_patient.full_name }}</h2>
+                <span class="pid-pill" style="font-size: 13px; color: var(--color-accent); font-weight: 800;">{{ active_patient.patient_id }}</span>
+                {% if active_patient.monitoring_status == 'ACTIVE' %}
+                    <span class="badge badge-normal" id="stream-active-badge"><span class="status-dot"></span> STREAMING ACTIVE</span>
+                {% else %}
+                    <span class="badge badge-inactive" id="stream-active-badge">STANDBY</span>
+                {% endif %}
+            </div>
+            <div style="font-size: 12.5px; color: var(--text-secondary); margin-top: 4px;">
+                {{ active_patient.age }} yrs • {{ active_patient.gender }} • History: {{ active_patient.medical_history|default('None') }}
+            </div>
+        </div>
+
+        <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+            {% if active_patient.monitoring_status == 'ACTIVE' %}
+            <button onclick="toggleMonitoring('{{ active_patient.patient_id }}', false)" class="btn btn-danger">
+                ⏹️ Stop Stream
+            </button>
+            {% else %}
+            <button onclick="toggleMonitoring('{{ active_patient.patient_id }}', true)" class="btn btn-success">
+                ▶️ Start Real-Time Monitoring
+            </button>
+            {% endif %}
+            <a href="{{ url_for('history_page', patient_id=active_patient.patient_id) }}" class="btn btn-secondary">
+                📜 View Logs
+            </a>
+        </div>
+    </div>
+
+    <!-- SWEEPING PHOSPHOR ECG OSCILLOSCOPE TRACE -->
+    <div class="ecg-oscilloscope-container">
+        <div class="ecg-oscilloscope-header">
+            <div>
+                <span>⚡ LEAD II TELEMETRY OSCILLOSCOPE</span> • <span>25 mm/s</span> • <span>10 mm/mV</span>
+            </div>
+            <div>
+                HEART RATE: <strong id="ecg-live-hr" style="color: #fff; font-size: 13px;">75 BPM</strong>
+            </div>
+        </div>
+        <div style="position: relative;">
+            <canvas id="ecg-lead2-canvas" class="ecg-canvas"></canvas>
+            <div class="ecg-grid-overlay"></div>
+        </div>
+    </div>
+
+    <!-- LIVE VITAL GAUGES ROW -->
+    <div class="active-vitals-banner">
+        <div class="live-vital-gauge-card" style="border-top: 3px solid #ef4444;">
+            <div class="gauge-title">Heart Rate</div>
+            <div id="gauge-hr-val" class="gauge-value" style="color: #f87171;">--</div>
+            <div class="gauge-unit">BPM (Normal: 60-100)</div>
+        </div>
+        <div class="live-vital-gauge-card" style="border-top: 3px solid #0ea5e9;">
+            <div class="gauge-title">SpO2 Oxygen</div>
+            <div id="gauge-spo2-val" class="gauge-value" style="color: #38bdf8;">--%</div>
+            <div class="gauge-unit">Target &gt;95%</div>
+        </div>
+        <div class="live-vital-gauge-card" style="border-top: 3px solid #f59e0b;">
+            <div class="gauge-title">Core Temp</div>
+            <div id="gauge-temp-val" class="gauge-value" style="color: #fbbf24;">--°C</div>
+            <div class="gauge-unit">Normal 36.5-37.5°C</div>
+        </div>
+        <div class="live-vital-gauge-card" style="border-top: 3px solid #10b981;">
+            <div class="gauge-title">Resp. Rate</div>
+            <div id="gauge-rr-val" class="gauge-value" style="color: #34d399;">--</div>
+            <div class="gauge-unit">RPM (Normal: 12-20)</div>
+        </div>
+        <div class="live-vital-gauge-card" style="border-top: 3px solid #8b5cf6;">
+            <div class="gauge-title">Blood Pressure</div>
+            <div id="gauge-bp-val" class="gauge-value" style="color: #a78bfa;">--/--</div>
+            <div class="gauge-unit">mmHg (Target 120/80)</div>
+        </div>
+    </div>
+
+    <!-- DEMO CONTROLS & AI DIAGNOSTICS ROW -->
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px;">
+        <!-- DEMO SIMULATION CONTROLLER -->
+        <div class="simulation-controls-box">
+            <div>
+                <div style="font-family: var(--font-display); font-size: 14px; font-weight: 800; color: #fff; display: flex; align-items: center; gap: 8px;">
+                    <span>⚡</span> Clinical Scenario Injection Controls
+                </div>
+                <div style="font-size: 11.5px; color: var(--text-secondary); margin-top: 2px;">
+                    Inject physiological stress; PyTorch LSTM analyzes temporal deterioration in real time.
+                </div>
+            </div>
+            <div class="sim-btn-group">
+                <button onclick="triggerSimulation('{{ active_patient.patient_id }}', 'NORMAL')" class="btn btn-secondary btn-sm" style="border-color: var(--color-normal); color: var(--color-normal); background: var(--color-normal-bg);" title="Stabilize physiological parameters">
+                    💚 RESET NORMAL
+                </button>
+                <button onclick="triggerSimulation('{{ active_patient.patient_id }}', 'WARNING')" class="btn btn-secondary btn-sm" style="border-color: var(--color-warning); color: var(--color-warning); background: var(--color-warning-bg);" title="Inject moderate stress & tachycardia">
+                    ⚠️ SIMULATE WARNING
+                </button>
+                <button onclick="triggerSimulation('{{ active_patient.patient_id }}', 'CRITICAL')" class="btn btn-secondary btn-sm" style="border-color: var(--color-critical); color: var(--color-critical); background: var(--color-critical-bg);" title="Inject severe acute decompensation">
+                    🚨 SIMULATE CRITICAL
+                </button>
+            </div>
+        </div>
+
+        <!-- AI DEEP LEARNING DIAGNOSTICS -->
+        <div class="ai-diagnostics-card">
+            <div style="display: flex; align-items: flex-start; justify-content: space-between;">
+                <div>
+                    <span style="font-size: 11px; text-transform: uppercase; color: var(--color-accent); font-weight: 800; letter-spacing: 0.6px;">PyTorch LSTM Inference</span>
+                    <div style="display: flex; align-items: center; gap: 8px; margin-top: 4px;">
+                        <span id="ai-pred-badge" class="badge badge-normal">ANALYZING</span>
+                        <span style="font-size: 11px; color: var(--text-secondary);">
+                            Confidence: <strong id="ai-confidence-score" style="color: #fff; font-family: var(--font-mono);">98.5%</strong>
+                        </span>
+                    </div>
+                </div>
+                <div style="text-align: right;">
+                    <div style="font-size: 10.5px; font-weight: 700; text-transform: uppercase; color: var(--text-muted); letter-spacing: 0.4px;">Deterioration Risk</div>
+                    <div id="ai-risk-score" style="font-family: var(--font-mono); font-size: 24px; font-weight: 900; color: #fff;">--%</div>
+                </div>
+            </div>
+
+            <!-- Risk Bar -->
+            <div style="margin: 6px 0;">
+                <div style="height: 7px; background: rgba(255, 255, 255, 0.08); border-radius: 4px; overflow: hidden;">
+                    <div id="ai-risk-bar" style="height: 100%; width: 10%; background: #10b981; transition: all 0.4s ease; border-radius: 4px;"></div>
+                </div>
+            </div>
+
+            <!-- Softmax Class Probabilities -->
+            <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;">
+                <div class="prob-meter-row">
+                    <div class="prob-meter-label" style="color: var(--color-normal);">
+                        <span>Normal</span>
+                        <span id="prob-normal-val" style="font-family: var(--font-mono);">--%</span>
+                    </div>
+                    <div class="prob-progress-track">
+                        <div id="prob-normal-fill" class="prob-progress-fill" style="width: 70%; background: var(--color-normal);"></div>
+                    </div>
+                </div>
+                <div class="prob-meter-row">
+                    <div class="prob-meter-label" style="color: var(--color-warning);">
+                        <span>Warning</span>
+                        <span id="prob-warning-val" style="font-family: var(--font-mono);">--%</span>
+                    </div>
+                    <div class="prob-progress-track">
+                        <div id="prob-warning-fill" class="prob-progress-fill" style="width: 20%; background: var(--color-warning);"></div>
+                    </div>
+                </div>
+                <div class="prob-meter-row">
+                    <div class="prob-meter-label" style="color: var(--color-critical);">
+                        <span>Critical</span>
+                        <span id="prob-critical-val" style="font-family: var(--font-mono);">--%</span>
+                    </div>
+                    <div class="prob-progress-track">
+                        <div id="prob-critical-fill" class="prob-progress-fill" style="width: 10%; background: var(--color-critical);"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- LIVE CHARTS MULTI-STREAM GRID -->
+<div class="charts-grid">
+    <!-- Heart Rate Chart -->
+    <div class="chart-card">
+        <div class="chart-header">
+            <div class="chart-title">
+                <span style="color: #ef4444;">❤️</span> Heart Rate (BPM)
+            </div>
+            <span style="font-size: 11px; color: var(--text-muted); font-family: var(--font-mono);">Threshold: 60-100 BPM</span>
+        </div>
+        <div class="chart-canvas-container">
+            <canvas id="chart-hr"></canvas>
+        </div>
+    </div>
+
+    <!-- SpO2 Chart -->
+    <div class="chart-card">
+        <div class="chart-header">
+            <div class="chart-title">
+                <span style="color: #0ea5e9;">🫁</span> Oxygen Saturation SpO2 (%)
+            </div>
+            <span style="font-size: 11px; color: var(--text-muted); font-family: var(--font-mono);">Target: &gt;95%</span>
+        </div>
+        <div class="chart-canvas-container">
+            <canvas id="chart-spo2"></canvas>
+        </div>
+    </div>
+
+    <!-- Temperature Chart -->
+    <div class="chart-card">
+        <div class="chart-header">
+            <div class="chart-title">
+                <span style="color: #f59e0b;">🌡️</span> Core Body Temperature (°C)
+            </div>
+            <span style="font-size: 11px; color: var(--text-muted); font-family: var(--font-mono);">Target: 36.5-37.5°C</span>
+        </div>
+        <div class="chart-canvas-container">
+            <canvas id="chart-temp"></canvas>
+        </div>
+    </div>
+
+    <!-- Respiratory Rate Chart -->
+    <div class="chart-card">
+        <div class="chart-header">
+            <div class="chart-title">
+                <span style="color: #10b981;">🌬️</span> Respiratory Rate (RPM)
+            </div>
+            <span style="font-size: 11px; color: var(--text-muted); font-family: var(--font-mono);">Target: 12-20 RPM</span>
+        </div>
+        <div class="chart-canvas-container">
+            <canvas id="chart-rr"></canvas>
+        </div>
+    </div>
+
+    <!-- Blood Pressure Chart -->
+    <div class="chart-card" style="grid-column: span 2;">
+        <div class="chart-header">
+            <div class="chart-title">
+                <span style="color: #8b5cf6;">🩺</span> Arterial Blood Pressure (Systolic & Diastolic mmHg)
+            </div>
+            <span style="font-size: 11px; color: var(--text-muted); font-family: var(--font-mono);">Normal: 120/80 mmHg</span>
+        </div>
+        <div class="chart-canvas-container">
+            <canvas id="chart-bp"></canvas>
+        </div>
+    </div>
+</div>
+
+{% else %}
+<div style="background: var(--bg-card); padding: 50px 20px; text-align: center; border-radius: var(--radius-xl); border: 1px solid var(--border-color);">
+    <h3 style="font-family: var(--font-display); font-size: 20px;">No patients available in ICU.</h3>
+    <p style="color: var(--text-secondary); margin: 10px 0 20px 0;">Please register a patient first.</p>
+    <a href="{{ url_for('patients_page') }}" class="btn btn-primary">+ Add Patient</a>
+</div>
+{% endif %}
+
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/monitoring.js') }}"></script>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    {% if active_patient %}
+    const activePid = "{{ active_patient.patient_id }}";
+    const initialVitals = {{ initial_vitals|tojson|safe }};
+    initMonitoringDashboard(activePid, initialVitals);
+    {% endif %}
+});
+</script>
+{% endblock %}
